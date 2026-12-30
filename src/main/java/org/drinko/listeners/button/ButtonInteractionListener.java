@@ -3,6 +3,7 @@ package org.drinko.listeners.button;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import discord4j.common.util.Snowflake;
 import discord4j.core.GatewayDiscordClient;
+import org.drinko.service.VoiceAccess;
 import discord4j.core.event.domain.interaction.ButtonInteractionEvent;
 import discord4j.core.object.entity.Guild;
 import discord4j.core.spec.InteractionApplicationCommandCallbackSpec;
@@ -24,13 +25,21 @@ public class ButtonInteractionListener {
 
     private final YoutubeSearchQueryService youtubeSearchQueryService;
 
-    public ButtonInteractionListener(GatewayDiscordClient client, GuildVoiceService guildVoiceService, YoutubeSearchQueryService youtubeSearchQueryService) {
+    private final VoiceAccess access;
+
+    public ButtonInteractionListener(VoiceAccess access, GatewayDiscordClient client, GuildVoiceService guildVoiceService, YoutubeSearchQueryService youtubeSearchQueryService) {
         this.guildVoiceService = guildVoiceService;
         this.youtubeSearchQueryService = youtubeSearchQueryService;
+        this.access = access;
         client.on(ButtonInteractionEvent.class, this::handle).subscribe();
     }
 
     private Mono<Void> handle(ButtonInteractionEvent event) {
+        return access.allowed(event.getInteraction(), false).flatMap(allowed -> allowed
+                ? select(event) : event.reply("Join my voice channel first.").withEphemeral(true));
+    }
+
+    private Mono<Void> select(ButtonInteractionEvent event) {
         Mono<Snowflake> guildIdMono = event.getInteraction().getGuild()
                 .map(Guild::getId);
 
@@ -40,14 +49,10 @@ public class ButtonInteractionListener {
 
         Mono<AudioTrack> toPlay = guildIdMono.mapNotNull((guildId) -> youtubeSearchQueryService.getAudioTrackForCustomIdAndGuildId(guildId, event.getCustomId()));
 
-        return Mono.zip(toPlay, schedulerMono).flatMap((tuple) -> {
+        return Mono.zip(toPlay, schedulerMono)
+                .switchIfEmpty(event.reply("This search expired. Run /play again.").withEphemeral(true).then(Mono.empty()))
+                .flatMap((tuple) -> {
             final AudioTrack audioTrack = tuple.getT1();
-            if (audioTrack == null) {
-                return event.reply(InteractionApplicationCommandCallbackSpec.builder()
-                        .addEmbed(getFailedToLoadSongEmbed(audioTrack.getInfo().title))
-                        .ephemeral(true)
-                        .build()).then();
-            }
             final TrackScheduler scheduler = tuple.getT2();
             TrackQueueResult result = scheduler.queue(audioTrack);
 

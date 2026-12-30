@@ -136,6 +136,9 @@ public class ListCommand implements SlashCommand {
                 currentLine += PLAYING_SONG_SEPARATOR;
             }
 
+            if (currentLine.length() > MAX_LIST_EMBEDDED_DESCRIPTION_LENGTH) {
+                currentLine = currentLine.substring(0, MAX_LIST_EMBEDDED_DESCRIPTION_LENGTH - 1) + "…";
+            }
             if (charCount + currentLine.length() <= (MAX_LIST_EMBEDDED_DESCRIPTION_LENGTH)) {
                 if (!isCountingPages) {
                     description.append(currentLine);

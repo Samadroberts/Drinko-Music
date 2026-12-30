@@ -12,18 +12,18 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 @RequiredArgsConstructor
 public class GuildVoiceService {
-    private Map<Snowflake, GuildVoiceSupport> voiceGuildMap = new ConcurrentHashMap<>();
+    private final Map<Snowflake, GuildVoiceSupport> voiceGuildMap = new ConcurrentHashMap<>();
     private final YoutubeSourceOptions youtubeSourceOptions;
 
     public GuildVoiceSupport getGuildVoiceSupport(Snowflake guildId) {
-        if (voiceGuildMap.containsKey(guildId)) {
-            return voiceGuildMap.get(guildId);
-        }
-        GuildVoiceSupport guildVoiceSupport = voiceGuildMap.computeIfAbsent(guildId, (key) -> new GuildVoiceSupport(guildId, youtubeSourceOptions));
-        return guildVoiceSupport;
+        return voiceGuildMap.computeIfAbsent(guildId, id -> new GuildVoiceSupport(id, youtubeSourceOptions));
     }
 
     public void removeGuildVoiceSupport(Snowflake guildId) {
-        voiceGuildMap.remove(guildId);
+        GuildVoiceSupport support = voiceGuildMap.remove(guildId);
+        if (support != null) {
+            support.getTrackScheduler().close();
+            support.getAudioPlayerManager().shutdown();
+        }
     }
 }

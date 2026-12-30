@@ -3,56 +3,53 @@ package org.drinko.config.commands;
 import discord4j.common.JacksonResources;
 import discord4j.discordjson.json.ApplicationCommandRequest;
 import discord4j.rest.RestClient;
-import discord4j.rest.service.ApplicationService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.drinko.commands.SlashCommand;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.ArrayList;
+import java.time.Duration;
+import org.drinko.service.ServerAvailability;
+import reactor.core.publisher.Flux;
+import reactor.util.retry.Retry;
 
 @Component
+@RequiredArgsConstructor
+@Slf4j
 public class GlobalCommandRegistrar implements ApplicationRunner {
-    private final Logger LOGGER = LoggerFactory.getLogger(this.getClass());
-
     private final RestClient client;
+    private final ServerAvailability server;
+    private final List<SlashCommand> enabledCommands;
+    @Value("${DISCORD_GUILD_ID:0}")
+    private long guildId;
 
-    //Use the rest client provided by our Bean
-    public GlobalCommandRegistrar(final RestClient client) {
-        this.client = client;
-    }
-
-    //This method will run only once on each start up and is automatically called with Spring so blocking is okay.
     @Override
     public void run(ApplicationArguments args) throws IOException {
-        //Create an ObjectMapper that supported Discord4J classes
-        final JacksonResources d4jMapper = JacksonResources.create();
-
-        // Convenience variables for the sake of easier to read code below.
-        PathMatchingResourcePatternResolver matcher = new PathMatchingResourcePatternResolver();
-        final ApplicationService applicationService = client.getApplicationService();
-        final long applicationId = client.getApplicationId().block();
-
-        //Get our commands json from resources as command data
-        List<ApplicationCommandRequest> commands = new ArrayList<>();
-        for (Resource resource : matcher.getResources("commands/*.json")) {
-            ApplicationCommandRequest request = d4jMapper.getObjectMapper()
-                    .readValue(resource.getInputStream(), ApplicationCommandRequest.class);
-
-            commands.add(request);
+        var mapper = JacksonResources.create().getObjectMapper();
+        var service = client.getApplicationService();
+        List<ApplicationCommandRequest> requests = new ArrayList<>();
+        // Upsert only Drinko commands. Preserve unrelated commands on the application.
+        for (SlashCommand command : enabledCommands) {
+            var resource = new ClassPathResource("commands/" + command.getName() + ".json");
+            try (var input = resource.getInputStream()) {
+                requests.add(mapper.readValue(input, ApplicationCommandRequest.class));
+            }
         }
-
-        /* Bulk overwrite commands. This is now idempotent, so it is safe to use this even when only 1 command
-        is changed/added/removed
-        */
-        applicationService.bulkOverwriteGlobalApplicationCommand(applicationId, commands)
-                .doOnNext(ignore -> LOGGER.info("Successfully registered Global Commands"))
-                .doOnError(e -> LOGGER.error("Failed to register global commands", e))
-                .subscribe();
+        if (guildId != 0) log.info("Waiting for access to guild {}", guildId);
+        server.ready().then(client.getApplicationId())
+                .flatMapMany(id -> Flux.fromIterable(requests).concatMap(request ->
+                        guildId == 0 ? service.createGlobalApplicationCommand(id, request)
+                                : service.createGuildApplicationCommand(id, guildId, request)))
+                .retryWhen(Retry.backoff(4, Duration.ofSeconds(2)))
+                .count()
+                .subscribe(count -> log.info("Registered {} commands for guild {}", count, guildId),
+                        error -> log.error("Command registration failed for guild {}", guildId, error));
     }
 }

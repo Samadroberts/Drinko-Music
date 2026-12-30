@@ -1,9 +1,11 @@
-FROM amazoncorretto:11-alpine-jdk
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /build
+COPY pom.xml .
+COPY src src
+RUN mvn -B package
 
-COPY . drinko-music
-WORKDIR drinko-music
-
-RUN apk add maven
-RUN mvn clean install -U -DskipTests && mvn package
-
-CMD ["java", "-jar", "target/drinko-music-0.2.3-SNAPSHOT.jar"]
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /build/target/*.jar drinko.jar
+USER 10001
+ENTRYPOINT ["java", "-jar", "drinko.jar"]

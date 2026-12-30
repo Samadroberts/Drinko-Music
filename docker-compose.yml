@@ -7,9 +7,11 @@ services:
       dockerfile: Dockerfile
     environment:
       DISCORD_TOKEN: ${DISCORD_TOKEN}
-      PO_TOKEN: ${PO_TOKEN}
-      VISITOR_DATA: ${VISITOR_DATA}
-      GOOGLE_GENAI_API_KEY: ${GOOGLE_GENAI_API_KEY}
-      PORT: 80
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-0}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
+      PO_TOKEN: ${PO_TOKEN:-}
+      VISITOR_DATA: ${VISITOR_DATA:-}
+      GOOGLE_GENAI_API_KEY: ${GOOGLE_GENAI_API_KEY:-}
+      PORT: 8080
     ports:
-      - "80:80"
+      - "80:8080"

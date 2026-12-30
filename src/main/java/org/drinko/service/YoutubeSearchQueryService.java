@@ -10,11 +10,10 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @Service
 public class YoutubeSearchQueryService {
-    private final ConcurrentMap<GuildCustomIdKey, AudioTrack> youtubeIdGuildMap = new ConcurrentHashMap();
+    private final ConcurrentMap<GuildCustomIdKey, AudioTrack> youtubeIdGuildMap = new ConcurrentHashMap<>();
 
     public void addSearchResults(Snowflake guildId, Function<AudioTrack, String> audioTrackId, List<AudioTrack> trackList) {
         for (AudioTrack audioTrack : trackList) {
@@ -27,25 +26,17 @@ public class YoutubeSearchQueryService {
 
     public AudioTrack getAudioTrackForCustomIdAndGuildId(Snowflake guildId, String customId) {
         final GuildCustomIdKey key = new GuildCustomIdKey(guildId, customId);
-        if (youtubeIdGuildMap.containsKey(key)) {
-            return youtubeIdGuildMap.get(key).makeClone();
-        }
-        return null;
+        AudioTrack track = youtubeIdGuildMap.get(key);
+        return track == null ? null : track.makeClone();
     }
 
     public void disconnectedFromGuild(Snowflake guildId) {
-        final List<GuildCustomIdKey> keysToDelete = youtubeIdGuildMap.keySet().stream()
-                .filter((guildCustomIdKey -> guildCustomIdKey.guildId == guildId))
-                .collect(Collectors.toList());
-
-        for (GuildCustomIdKey guildCustomIdKey : keysToDelete) {
-            youtubeIdGuildMap.remove(guildCustomIdKey);
-        }
+        youtubeIdGuildMap.keySet().removeIf(key -> guildId.equals(key.guildId));
     }
 
     @RequiredArgsConstructor
     @EqualsAndHashCode
-    private final class GuildCustomIdKey {
+    private static final class GuildCustomIdKey {
         private final Snowflake guildId;
         private final String customId;
     }

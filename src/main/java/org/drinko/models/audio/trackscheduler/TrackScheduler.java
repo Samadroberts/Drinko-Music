@@ -6,311 +6,158 @@ import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackEndReason;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
-import lombok.SneakyThrows;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
-import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public class TrackScheduler extends AudioEventAdapter {
-    private final Logger LOGGER = LoggerFactory.getLogger(getClass());
-
-    private final int MAX_RETRIES = 5;
-    private static final long API_BACKOFF = 0L;
+    private static final int MAX_RETRIES = 5;
     final AudioTrackQueue audioTrackQueue = new AudioTrackQueue();
     final AudioPlayer audioPlayer;
-    private Disposable delayedTrackSubscription;
-    private AudioTrack scheduledTrack;
-    private Instant playingSongStartTime = null;
-
-    private int retryCount = 0;
+    private AudioTrack current;
+    private Disposable retry;
+    private int retries;
+    private volatile AudioTrack failed;
+    private boolean closed;
 
     public TrackScheduler(AudioPlayer audioPlayer) {
-        super();
         this.audioPlayer = audioPlayer;
-        this.audioPlayer.addListener(this);
+        audioPlayer.addListener(this);
     }
 
-    @Override
-    public void onPlayerPause(AudioPlayer player) {
-        super.onPlayerPause(player);
-    }
-
-    @Override
-    public void onPlayerResume(AudioPlayer player) {
-        super.onPlayerResume(player);
-    }
-
-    @Override
-    public void onTrackStart(AudioPlayer player, AudioTrack track) {
-        super.onTrackStart(player, track);
-    }
-
-    @Override
-    public void onTrackEnd(AudioPlayer player, AudioTrack track, AudioTrackEndReason endReason) {
-
-        resetRetriesForErroredTrack();
-
-        super.onTrackEnd(player, track, endReason);
-        if (delayedTrackSubscription != null) {
-            scheduledTrack = null;
-            delayedTrackSubscription.dispose();
-        }
-        if (endReason == AudioTrackEndReason.FINISHED) {
-            switch (audioTrackQueue.getRepeatMode()) {
-                case ALL:
-                    audioTrackQueue.repeatAudioTrackInQueue(track.makeClone());
-                    break;
-                case ONE:
-                    playTrack(track.makeClone());
-                    return;
-            }
-            AudioTrack nextInQueue = audioTrackQueue.poll();
-            if (nextInQueue != null) {
-                playTrack(nextInQueue);
-            }
-        }
-    }
-
+    // LavaPlayer invokes listeners under its own lock. Return before taking the scheduler lock.
     @Override
     public void onTrackException(AudioPlayer player, AudioTrack track, FriendlyException exception) {
-        if (track == null) {
+        failed = track;
+        Schedulers.parallel().schedule(() -> finish(track, true));
+    }
+
+    @Override
+    public void onTrackEnd(AudioPlayer player, AudioTrack track, AudioTrackEndReason reason) {
+        if (reason == AudioTrackEndReason.FINISHED || reason == AudioTrackEndReason.LOAD_FAILED) {
+            boolean error = reason == AudioTrackEndReason.LOAD_FAILED || failed == track;
+            Schedulers.parallel().schedule(() -> finish(track, error));
+        }
+    }
+
+    private synchronized void finish(AudioTrack track, boolean error) {
+        if (current != track || retry != null) return;
+        if (error) {
+            if (retries < MAX_RETRIES) {
+                retries++;
+                retry = Schedulers.parallel().schedule(() -> retry(track), retries * 250L, TimeUnit.MILLISECONDS);
+                return;
+            }
+            audioTrackQueue.remove(0);
+        } else if (getRepeatMode() == RepeatMode.ONE) {
+            start(track.makeClone());
             return;
         }
-        if (track.equals(player.getPlayingTrack()) && retryCount <= MAX_RETRIES) {
-            retryCount++;
-            playTrack(track.makeClone());
-        } else {
-            retryCount = 0;
-            LOGGER.error("Failed to load track after " + MAX_RETRIES +" attempts", exception.getCause());
-        }
+        start(audioTrackQueue.advance(1, !error && getRepeatMode() == RepeatMode.ALL));
     }
 
-    @SneakyThrows
+    private synchronized void retry(AudioTrack track) {
+        if (current != track) return;
+        retry = null;
+        current = track.makeClone();
+        audioPlayer.playTrack(current);
+    }
+
     @Override
     public void onTrackStuck(AudioPlayer player, AudioTrack track, long thresholdMs) {
-        LOGGER.error("Track is stuck??, skipping 1 track in an attempt to resolve the issue " + track.getInfo().title + " " + thresholdMs);
-        super.onTrackStuck(audioPlayer, track, thresholdMs);
-        skip(1);
+        Schedulers.parallel().schedule(() -> discardStuck(track));
     }
 
-    @SneakyThrows
     @Override
-    public void onTrackStuck(AudioPlayer player, AudioTrack track, long thresholdMs, StackTraceElement[] stackTrace) {
-        LOGGER.error("Track is stuck??, skipping in an attempt to resolve the issue " + track.getInfo().title + " " + thresholdMs);
-        super.onTrackStuck(player, track, thresholdMs, stackTrace);
-        skip(1);
+    public void onTrackStuck(AudioPlayer player, AudioTrack track, long thresholdMs, StackTraceElement[] trace) {
+        onTrackStuck(player, track, thresholdMs);
     }
 
-    public TrackQueueResult queue(AudioTrack audioTrack) {
-        if(audioTrack == null) {
-            return TrackQueueResult.FAILED;
-        }
-        audioTrackQueue.addToQueue(audioTrack);
-        if(!isTrackPlaying()) {
-            playTrack(audioTrackQueue.poll());
-            return TrackQueueResult.PLAYING_NOW;
-        } else {
-            return TrackQueueResult.QUEUED;
-        }
+    private synchronized void discardStuck(AudioTrack track) {
+        if (current == track) removeTrack(0);
     }
 
-    public SkipResult skip(long numberToSkip) {
-        if (numberToSkip < 1) {
-            return SkipResult.invalid("Number to skip must be greater than 0");
-        }
-        if (audioPlayer.getPlayingTrack() == null && !isTrackScheduledToPlay()) {
-            return SkipResult.empty("The queue is empty!");
-        }
-
-        resetRetriesForErroredTrack();
-
-        //Queue + track playing
-        if (audioTrackQueue.size() + 1 <= numberToSkip && !RepeatMode.ALL.equals(audioTrackQueue.getRepeatMode())) {
-            long queueSize = audioTrackQueue.size();
-            audioTrackQueue.clearQueue();
-            stopCurrentlyPlayingOrScheduledTrack();
-            return SkipResult.success(queueSize + 1);
-        }
-
-        AudioTrack toPlayNext = null;
-        if (!RepeatMode.ALL.equals(audioTrackQueue.getRepeatMode())) {
-            for (long i = 0; i < numberToSkip; i++) {
-                toPlayNext = audioTrackQueue.poll();
-            }
-        } else {
-            long skipTo = numberToSkip;
-            this.audioTrackQueue.addFirst(getCurrentlyPlayingOrScheduledTrack().makeClone());
-            if (numberToSkip >= audioTrackQueue.size()) {
-                skipTo = numberToSkip % audioTrackQueue.size();
-            }
-            audioTrackQueue.makeIndexNewHeadOfQueue(skipTo);
-            toPlayNext = this.audioTrackQueue.poll();
-        }
-
-        if (toPlayNext == null) {
-            return SkipResult.success(numberToSkip);
-        }
-        stopCurrentlyPlayingOrScheduledTrack();
-        playTrack(toPlayNext);
-        return SkipResult.success(numberToSkip);
+    private void start(AudioTrack track) {
+        if (retry != null) retry.dispose();
+        retry = null;
+        retries = 0;
+        failed = null;
+        current = track;
+        if (track == null) audioPlayer.stopTrack();
+        else audioPlayer.playTrack(track);
+        audioPlayer.setPaused(false);
     }
 
-    public RemoveResult removeTrack(long index) {
-        if (audioPlayer.getPlayingTrack() == null && !isTrackScheduledToPlay()) {
-            return RemoveResult.empty("The queue is empty!");
+    public synchronized TrackQueueResult queue(AudioTrack track) {
+        if (closed || track == null) return TrackQueueResult.FAILED;
+        audioTrackQueue.addToQueue(track);
+        if (current != null) return TrackQueueResult.QUEUED;
+        start(audioTrackQueue.advance(1, false));
+        return TrackQueueResult.PLAYING_NOW;
+    }
+
+    public synchronized SkipResult skip(long count) {
+        if (count < 1) return SkipResult.invalid("Number to skip must be greater than 0");
+        if (current == null) return SkipResult.empty("The queue is empty!");
+        boolean cycle = getRepeatMode() == RepeatMode.ALL || isShuffled();
+        if (!cycle) count = Math.min(count, audioTrackQueue.size() + 1L);
+        start(audioTrackQueue.advance(count, cycle));
+        return SkipResult.success(count);
+    }
+
+    public synchronized RemoveResult removeTrack(long index) {
+        if (current == null) return RemoveResult.empty("The queue is empty!");
+        if (index < 0 || index > audioTrackQueue.size()) {
+            return RemoveResult.invalid("Use 0 for the current track or an index from /list.");
         }
-        if (index < 0) {
-            return RemoveResult.invalid("Index of the track to remove must be greater than 0");
-        }
-        if(index > audioTrackQueue.size()) {
-            return RemoveResult.invalid("Index of track to remove must be less than than the number of tracks in the queue");
-        }
-        if(index == 0) {
-            if(isShuffled()) {
-                audioTrackQueue.removeFirstOccurrence(getCurrentlyPlayingOrScheduledTrack(),false);
-            }
-            final AudioTrack toPlayNext = audioTrackQueue.poll();
-            stopCurrentlyPlayingOrScheduledTrack();
-            if(toPlayNext != null) {
-                playTrack(toPlayNext);
-            }
-            return RemoveResult.success();
-        }
-        audioTrackQueue.remove(index - 1);
+        audioTrackQueue.remove((int) index);
+        if (index == 0) start(audioTrackQueue.advance(1, false));
         return RemoveResult.success();
     }
 
-    public void stopCurrentSongAndClearQueue() {
-        stopCurrentlyPlayingOrScheduledTrack();
-        this.audioTrackQueue.clearQueue();
+    public synchronized void stopCurrentSongAndClearQueue() {
+        audioTrackQueue.clearQueue();
+        start(null);
     }
 
-    public void enableRepeatAll() {
-        this.audioTrackQueue.setRepeatModeAll();
+    public synchronized void close() {
+        closed = true;
+        stopCurrentSongAndClearQueue();
+        audioPlayer.removeListener(this);
+        audioPlayer.destroy();
     }
 
-    public void enableRepeatOne() {
-        this.audioTrackQueue.setRepeatModeOne();
+    public synchronized void enableRepeatAll() { audioTrackQueue.setRepeatMode(RepeatMode.ALL); }
+    public synchronized void enableRepeatOne() { audioTrackQueue.setRepeatMode(RepeatMode.ONE); }
+    public synchronized void disableRepeat() { audioTrackQueue.setRepeatMode(RepeatMode.NONE); }
+    public synchronized RepeatMode getRepeatMode() { return audioTrackQueue.getRepeatMode(); }
+    public synchronized boolean isShuffled() { return audioTrackQueue.isShuffled(); }
+    public synchronized void enableShuffle() { audioTrackQueue.enableShuffle(); }
+    public synchronized void disableShuffle() { audioTrackQueue.disableShuffle(); }
+    public synchronized boolean isNoTrackPlayingAndQueueEmpty() { return current == null && audioTrackQueue.size() == 0; }
+    public synchronized boolean isTrackPlaying() { return current != null; }
+    public synchronized boolean isPaused() { return audioPlayer.isPaused(); }
+
+    public synchronized boolean pause() {
+        if (current == null) return false;
+        audioPlayer.setPaused(true);
+        return isPaused();
     }
 
-    public void disableRepeat() {
-        this.audioTrackQueue.setRepeatModeNone();
+    public synchronized boolean resume() {
+        audioPlayer.setPaused(false);
+        return !isPaused();
     }
 
-    public RepeatMode getRepeatMode() {
-        return audioTrackQueue.getRepeatMode();
-    }
-
-    private Disposable playTrackOnDelay(AudioTrack audioTrack, long delayInSeconds) {
-        this.scheduledTrack = audioTrack;
-        return Mono.delay(Duration.of(delayInSeconds, ChronoUnit.SECONDS)).subscribe((ignore) -> {
-            this.playingSongStartTime = Instant.now();
-            this.audioPlayer.playTrack(audioTrack);
-        });
-    }
-
-    /**
-     * To avoid getting rate limited by YouTube use this method over directly invoking audioPlayer.playTrack()
-     */
-    private void playTrack(AudioTrack audioTrack) {
-        if (playingSongStartTime == null) {
-            playingSongStartTime = Instant.now();
-            audioPlayer.playTrack(audioTrack);
-            return;
+    public synchronized Map<Integer, AudioTrackInfo> getTrackOrderMap() {
+        Map<Integer, AudioTrackInfo> tracks = new LinkedHashMap<>();
+        if (current != null) tracks.put(1, current.getInfo());
+        for (AudioTrack track : audioTrackQueue.getQueue()) {
+            tracks.put(tracks.size() + 1, track.getInfo());
         }
-        final Duration timeBetweenSongs = Duration.between(playingSongStartTime, Instant.now());
-
-        if (timeBetweenSongs.getSeconds() <= API_BACKOFF) {
-            if (this.delayedTrackSubscription != null) {
-                this.delayedTrackSubscription.dispose();
-            }
-            this.delayedTrackSubscription = playTrackOnDelay(audioTrack, API_BACKOFF);
-            return;
-        }
-
-        playingSongStartTime = Instant.now();
-        audioPlayer.playTrack(audioTrack);
-    }
-
-    private boolean isTrackScheduledToPlay() {
-        return delayedTrackSubscription != null && !delayedTrackSubscription.isDisposed();
-    }
-
-    private void stopCurrentlyPlayingOrScheduledTrack() {
-        if (isTrackScheduledToPlay()) {
-            this.delayedTrackSubscription.dispose();
-            this.scheduledTrack = null;
-        }
-        this.audioPlayer.stopTrack();
-    }
-
-    private AudioTrack getCurrentlyPlayingOrScheduledTrack() {
-        if (isTrackScheduledToPlay()) {
-            return scheduledTrack;
-        }
-        return this.audioPlayer.getPlayingTrack();
-    }
-
-    private void resetRetriesForErroredTrack() {
-        this.retryCount = 0;
-    }
-
-    public boolean isShuffled() {
-        return this.audioTrackQueue.isShuffled();
-    }
-
-    public void enableShuffle() {
-        this.audioTrackQueue.enableShuffle();
-    }
-
-    public void disableShuffle() {
-        this.audioTrackQueue.disableShuffle();
-    }
-
-    public boolean isNoTrackPlayingAndQueueEmpty() {
-        return this.getCurrentlyPlayingOrScheduledTrack() == null && this.audioTrackQueue.size() == 0;
-    }
-
-    public boolean isTrackPlaying() {
-        return this.getCurrentlyPlayingOrScheduledTrack() != null;
-    }
-
-    public boolean isPaused() {
-        return this.audioPlayer.isPaused();
-    }
-
-    public boolean pause() {
-        if (!this.audioPlayer.isPaused()) {
-            this.audioPlayer.setPaused(true);
-        }
-        return this.audioPlayer.isPaused();
-    }
-
-    public boolean resume() {
-        if(this.audioPlayer.isPaused()) {
-            this.audioPlayer.setPaused(false);
-        }
-        return !this.audioPlayer.isPaused();
-    }
-
-    public Map<Integer, AudioTrackInfo> getTrackOrderMap() {
-        Map<Integer, AudioTrackInfo> trackMap = new HashMap<>();
-        int position = 1;
-        AudioTrack currentSong = getCurrentlyPlayingOrScheduledTrack();
-        if (currentSong != null) {
-            trackMap.put(position, currentSong.getInfo());
-            position++;
-        }
-        for (AudioTrack audioTrack : this.audioTrackQueue.getQueue()) {
-            trackMap.put(position++, audioTrack.getInfo());
-        }
-        return trackMap;
+        return tracks;
     }
 }

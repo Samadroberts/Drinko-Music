@@ -22,13 +22,13 @@ public class YouTubeSearchResultHandler implements AudioLoadResultHandler {
 
     @Override
     public void playlistLoaded(AudioPlaylist audioPlaylist) {
-        if(!audioPlaylist.isSearchResult()) {
-           throw new IllegalArgumentException("This Handler only supports search results for Youtube");
+        if (!audioPlaylist.isSearchResult() || audioPlaylist.getTracks().isEmpty()) {
+            noMatches();
+            return;
         }
-        if(audioPlaylist.getTracks().size() > MAX_SEARCH_LIST) {
-            loadResult.tryEmitValue(new YoutubeSearchResult(YoutubeSearchResult.YoutubeSearchResultState.LOADED, audioPlaylist.getTracks().subList(0, MAX_SEARCH_LIST)));
-        }
-        loadResult.tryEmitValue(new YoutubeSearchResult(YoutubeSearchResult.YoutubeSearchResultState.LOADED, audioPlaylist.getTracks()));
+        var tracks = audioPlaylist.getTracks();
+        loadResult.tryEmitValue(new YoutubeSearchResult(YoutubeSearchResult.YoutubeSearchResultState.LOADED,
+                tracks.subList(0, Math.min(MAX_SEARCH_LIST, tracks.size()))));
     }
 
     @Override

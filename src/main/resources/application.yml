@@ -11,14 +11,27 @@ discord:
 
 youtube:
   api:
-    po-token: ${PO_TOKEN}
-    visitor-data: ${VISITOR_DATA}
+    po-token: ${PO_TOKEN:}
+    visitor-data: ${VISITOR_DATA:}
     remote-cipher-url:  ${REMOTE_CIPHER_URL:https://cipher.kikkia.dev/}
-    remote-cipher-password: ${REMOTE_CIPHER_PASSWORD}
-    remote-cipher-user-agent: ${REMOTE_CIPHER_AGENT_NAME}
+    remote-cipher-password: ${REMOTE_CIPHER_PASSWORD:}
+    remote-cipher-user-agent: ${REMOTE_CIPHER_AGENT_NAME:}
 
 spring:
   ai:
+    model:
+      chat: none
+      embedding:
+        text: none
     google:
       genai:
-        api-key: ${GOOGLE_GENAI_API_KEY}
+        api-key: ${GOOGLE_GENAI_API_KEY:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dj
+  ai:
+    model:
+      chat: google-genai

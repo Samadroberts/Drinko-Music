@@ -16,8 +16,6 @@ import org.drinko.models.audio.GuildVoiceSupport;
 import org.drinko.service.AudioLoadingService;
 import org.drinko.service.GuildVoiceService;
 import org.drinko.service.VoiceConnectionService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.stereotype.Component;
@@ -30,10 +28,10 @@ import static org.drinko.models.audio.youtube.YoutubeSearchResult.YoutubeSearchR
 import static org.drinko.util.DrinkoEmbedSpecUtils.getSongLoadedEmbed;
 import static org.drinko.util.DrinkoEmbedSpecUtils.getSongQueueEmbed;
 
+@org.springframework.context.annotation.Profile("dj")
 @Component
 @RequiredArgsConstructor
 public class DjCommand implements SlashCommand {
-    private static final Logger logger = LoggerFactory.getLogger(DjCommand.class);
     public static final String COMMAND_NAME = "dj";
     private static final String SYSTEM_PROMPT = """
             You are Drinko, the Playlist Architect.
@@ -66,7 +64,6 @@ public class DjCommand implements SlashCommand {
     public Mono<Void> handle(ChatInputInteractionEvent event) {
         final String context = getContext(event.getInteraction());
 
-        logContext(context);
 
 
         final Mono<Snowflake> voiceConnectionGuildId = event.getInteraction().getMember()
@@ -78,12 +75,12 @@ public class DjCommand implements SlashCommand {
                 .map(VoiceConnection::getGuildId)
                 .cache();
 
-        Mono<DrinkoPlaylist> discordPlaylistMono = Mono.fromCallable(() -> this.fetchPlayList(context));
+        Mono<DrinkoPlaylist> discordPlaylistMono = Mono.fromCallable(() -> this.fetchPlayList(context))
+                .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
 
         Mono<List<Void>> handleSongsLoaded = voiceConnectionGuildId.flatMap(guildId ->
                 discordPlaylistMono.flatMap((playlist) -> Flux.fromIterable(playlist.songs)
-                        .doOnNext(this::logResults)
-                        .flatMap(song -> audioLoadingService.queryYoutube(guildId, song.title + " " + song.artist)
+                        .concatMap(song -> audioLoadingService.queryYoutube(guildId, song.title + " " + song.artist)
                                 .flatMap(youtubeSearchResult -> {
                                     if (youtubeSearchResult.getResult() == LOADED) {
                                         AudioTrack track = youtubeSearchResult.getSearchResults().getFirst();
@@ -121,17 +118,7 @@ public class DjCommand implements SlashCommand {
                 .entity(DrinkoPlaylist.class);
     }
 
-    private void logContext(final String context) {
-        logger.info("Crafting prompt with context: {}", context);
-    }
 
-    private void logResults(final DrinkoPlaylist.Song song) {
-        logger.info("Song Added: Title='{}' | Artist='{}' | Reason='{}'",
-                song.title(),
-                song.artist(),
-                song.reasoning()
-        );
-    }
 
     private String getContext(Interaction interaction) {
         return interaction.getCommandInteraction()

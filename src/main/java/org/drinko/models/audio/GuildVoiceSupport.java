@@ -1,14 +1,11 @@
 package org.drinko.models.audio;
 
-import com.sedmelluq.discord.lavaplayer.container.MediaContainerRegistry;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayerManager;
 import com.sedmelluq.discord.lavaplayer.player.DefaultAudioPlayerManager;
-import com.sedmelluq.discord.lavaplayer.source.AudioSourceManagers;
 import com.sedmelluq.discord.lavaplayer.source.bandcamp.BandcampAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.source.beam.BeamAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.source.getyarn.GetyarnAudioSourceManager;
-import com.sedmelluq.discord.lavaplayer.source.http.HttpAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.source.soundcloud.SoundCloudAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.source.twitch.TwitchStreamAudioSourceManager;
 import com.sedmelluq.discord.lavaplayer.source.vimeo.VimeoAudioSourceManager;
@@ -40,7 +37,6 @@ public class GuildVoiceSupport {
         this.youtubeSourceOptions = youtubeSourceOptions;
         this.audioPlayerManager = new DefaultAudioPlayerManager();
         audioPlayerManager.getConfiguration().setFrameBufferFactory(NonAllocatingAudioFrameBuffer::new);
-        AudioSourceManagers.registerLocalSource(audioPlayerManager);
 
         registerRemoteSources(audioPlayerManager);
         this.audioPlayer = audioPlayerManager.createPlayer();
@@ -50,7 +46,6 @@ public class GuildVoiceSupport {
 
     private void registerRemoteSources(AudioPlayerManager playerManager) {
         playerManager.registerSourceManager(new YoutubeAudioSourceManager(youtubeSourceOptions,
-//              # No reason for this just trying whatever works
                 new Web(),
                 new Music(),
                 new AndroidMusic(),
@@ -63,6 +58,5 @@ public class GuildVoiceSupport {
         playerManager.registerSourceManager(new TwitchStreamAudioSourceManager());
         playerManager.registerSourceManager(new BeamAudioSourceManager());
         playerManager.registerSourceManager(new GetyarnAudioSourceManager());
-        playerManager.registerSourceManager(new HttpAudioSourceManager( MediaContainerRegistry.DEFAULT_REGISTRY));
     }
 }

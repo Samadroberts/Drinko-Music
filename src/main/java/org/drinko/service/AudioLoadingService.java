@@ -49,12 +49,12 @@ public class AudioLoadingService {
             switch (result.getResult()) {
                 case SINGLE_TRACK_LOADED:
                     return new SupportedAudioTrackResultHandler().handle(
-                            guildVoiceService.getGuildVoiceSupport(voiceConnection.getGuildId()).getTrackScheduler(),
+                            voiceSupport.getTrackScheduler(),
                             (AudioTrack) result.getLoadResult()
                     );
                 case PLAYLIST_LOADED:
                     return new SupportedAudioPlaylistResultHandler().handle(
-                            guildVoiceService.getGuildVoiceSupport(voiceConnection.getGuildId()).getTrackScheduler(),
+                            voiceSupport.getTrackScheduler(),
                             (AudioPlaylist) result.getLoadResult()
                     );
                 case NOT_FOUND:

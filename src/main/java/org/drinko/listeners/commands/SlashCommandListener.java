@@ -1,6 +1,7 @@
 package org.drinko.listeners.commands;
 
 import discord4j.core.GatewayDiscordClient;
+import org.drinko.service.VoiceAccess;
 import discord4j.core.event.domain.interaction.ChatInputInteractionEvent;
 import org.drinko.commands.SlashCommand;
 import org.springframework.stereotype.Component;
@@ -15,9 +16,12 @@ public class SlashCommandListener {
 
     private final Collection<SlashCommand> commands;
 
-    public SlashCommandListener(List<SlashCommand> slashCommands, GatewayDiscordClient client) {
+    private final VoiceAccess access;
+
+    public SlashCommandListener(VoiceAccess access, List<SlashCommand> slashCommands, GatewayDiscordClient client) {
         commands = slashCommands;
 
+        this.access = access;
         client.on(ChatInputInteractionEvent.class, this::handle).subscribe();
     }
 
@@ -30,6 +34,9 @@ public class SlashCommandListener {
                 //Get the first (and only) item in the flux that matches our filter
                 .next()
                 //Have our command class handle all logic related to its specific command.
-                .flatMap(command -> command.handle(event));
+                .flatMap(command -> access.allowed(event.getInteraction(),
+                        command.getName().equals("play") || command.getName().equals("dj"))
+                        .flatMap(allowed -> allowed ? command.handle(event)
+                                : event.reply("Join my voice channel first. Use /play to start a session.").withEphemeral(true)));
     }
 }

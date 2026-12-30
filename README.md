@@ -11,14 +11,14 @@ A Discord music bot written in Java
 - [Vimeo](https://vimeo.com/)
 - [Twitch](https://www.twitch.tv/)
 - [GetYarn](https://getyarn.io/)
-- HTTP URLs
+
 
 
 ## Commands
 
 - `/play` `link-or-query`
     - Will play an audio track if `link-or-query` is a link from one of the [supported sources](#supported-sources).
-    - If the link is not from a supported source, YouTube will be queried and a user will be able to select from the top five results.
+    - Search text returns up to five YouTube results. Local files and generic HTTP sources are disabled.
 - `/dj` `context (optional)`
     - Uses AI to curate 5 unique songs to be enqueued. Searches YouTube for the songs and picks the first result.
     - Context can be provided to influence and guide the AI to pick songs of a particular theme/genre/artist etc.
@@ -51,30 +51,27 @@ A Discord music bot written in Java
 
 ## Setup
 
-Until I get around to setting up releases this you will have to clone this repo and create the jar using maven.
+Build from the project directory with Java 21 and Maven.
 
-```
-git clone https://github.com/Samadroberts/Drinko-Music.git
-mvn clean install
-mvn package
+```sh
+mvn clean package
 ```
 
-### Running the Application
+### Running the application
 
-**ENABLE THE FOLLOWING PRIVILEGED GATEWAY INTENTS**
- - Message content intent
- - Server Members Intent
- - Presence Intent
+Install your bot in the server with the bot and applications.commands scopes. Give it View Channel, Connect, Speak, Send Messages and Embed Links. Add Reactions is needed for the queue indicators. The bot uses Discord4J's default non-privileged intents.
 
+Keep credentials outside the repository. After setting the environment variables below, run `java -jar target/drinko-music-0.2.3-SNAPSHOT.jar`. Join voice and use `/play`. Only members in the same voice channel can control playback.
 
-Set the following environment variables
- - `DISCORD_TOKEN` (required, your discord bot token)
- - `PO_TOKEN` (optional, YouTube Proof of Origin Token. See: [What the hell is a Proof of Origin Token](#what-the-hell-is-a-proof-of-origin-token))
- - `VISITOR_DATA` (optional, YouTube Visitor data. See: [What the hell is a Proof of Origin Token](#what-the-hell-is-a-proof-of-origin-token)
- - `GOOGLE_GENAI_API_KEY` (required for the dj Command, your [Google Ai studio apikey](https://aistudio.google.com/app/api-keys)))
- - `REMOTE_CIPHER_URL` (optional, remote cipher server defaults to https://cipher.kikkia.dev/ if not overridden . See: [Using a remote cipher server](#using-a-remote-cipher-server) and [youtube source documentation](https://github.com/lavalink-devs/youtube-source?tab=readme-ov-file#using-a-remote-cipher-server)
- - `REMOTE_CIPHER_PASSWORD` (optional, remote cipher password for self hosted servers. See: [Using a remote cipher server](#using-a-remote-cipher-server) and [youtube source documentation](https://github.com/lavalink-devs/youtube-source?tab=readme-ov-file#using-a-remote-cipher-server)
- - `REMOTE_CIPHER_AGENT_NAME` (optional, agent name for cipher server. See: [Using a remote cipher server](#using-a-remote-cipher-server) and [youtube source documentation](https://github.com/lavalink-devs/youtube-source?tab=readme-ov-file#using-a-remote-cipher-server)
+- `DISCORD_GUILD_ID` limits command registration and interactions to one server. Omitting it registers commands globally.
+- `DISCORD_VOICE_CHANNEL_ID` optionally joins a voice channel on startup. Set the matching guild ID as well. Drinko leaves after ten seconds without human listeners.
+- `SPRING_PROFILES_ACTIVE=dj` enables the optional AI command. Set `GOOGLE_GENAI_API_KEY` as well. This sends the user's theme to Google.
+- `DISCORD_TOKEN` (required, your discord bot token)
+- `PO_TOKEN` (optional, YouTube Proof of Origin Token. See: [What the hell is a Proof of Origin Token](#what-the-hell-is-a-proof-of-origin-token))
+- `VISITOR_DATA` (optional, YouTube Visitor data. See: [What the hell is a Proof of Origin Token](#what-the-hell-is-a-proof-of-origin-token)
+- `REMOTE_CIPHER_URL` (optional, remote cipher server defaults to https://cipher.kikkia.dev/ if not overridden . See: [Using a remote cipher server](#using-a-remote-cipher-server) and [youtube source documentation](https://github.com/lavalink-devs/youtube-source?tab=readme-ov-file#using-a-remote-cipher-server)
+- `REMOTE_CIPHER_PASSWORD` (optional, remote cipher password for self hosted servers. See: [Using a remote cipher server](#using-a-remote-cipher-server) and [youtube source documentation](https://github.com/lavalink-devs/youtube-source?tab=readme-ov-file#using-a-remote-cipher-server)
+- `REMOTE_CIPHER_AGENT_NAME` (optional, agent name for cipher server. See: [Using a remote cipher server](#using-a-remote-cipher-server) and [youtube source documentation](https://github.com/lavalink-devs/youtube-source?tab=readme-ov-file#using-a-remote-cipher-server)
 
 
 ## Using a remote cipher server

@@ -33,7 +33,7 @@ public class YoutubeConfig {
     public YoutubeSourceOptions youtubeSourceOptions() {
         YoutubeSourceOptions options = new YoutubeSourceOptions();
         options.setRemoteCipher(remoteCipherUrl, remoteCipherPassword, remoteCipherUserAgent);
-                options.setAllowSearch(true);
+        options.setAllowSearch(true);
         options.setAllowDirectVideoIds(true);
         options.setAllowDirectPlaylistIds(true);
         return options;
